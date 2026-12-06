@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobWatch</title>
+<style>
+:root{--bg:#f2f5f7;--sf:#fff;--ink:#16252f;--mut:#5d6e7a;--ln:#d5dee4;--ac:#0b7a68}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1a21;--sf:#16252f;--ink:#e6eef3;--mut:#93a5b1;--ln:#2b3d49;--ac:#5fd0b8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Segoe UI",Tahoma,system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+h1{margin:0;font-size:1.5rem}
+section{background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:16px;margin-bottom:14px}
+h2{margin:0 0 8px;font-size:1.05rem}
+label{display:block;font-weight:600;margin:12px 0 4px}small{font-weight:400;color:var(--mut)}
+textarea,input{width:100%;font:inherit;color:var(--ink);background:var(--bg);padding:8px 10px;border:1px solid var(--ln);border-radius:6px}
+button{font:inherit;font-weight:600;padding:8px 18px;border-radius:6px;border:1px solid var(--ac);background:var(--ac);color:#fff;cursor:pointer}
+@media (prefers-color-scheme:dark){button{color:#0f1a21}}
+button.s{background:transparent;color:var(--ac)}
+.job{border:1px solid var(--ln);border-inline-start:5px solid var(--ac);border-radius:8px;padding:10px 12px;margin:8px 0}
+.job a{font-weight:600;color:var(--ac);direction:auto;display:inline-block}
+.m{color:var(--mut);font-size:.88rem}
+#st{color:var(--mut);margin-inline-start:10px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>JobWatch</h1>
+  <div><span id="who" class="m"></span> <button id="out" class="s hide">خروج</button></div>
+</header>
+
+<section id="login">
+  <h2>تنبيهات فرص العمل المطابقة لخبراتك</h2>
+  <p>أضف روابط المواقع وقنوات تلغرام التي تنشر الوظائف، وحدّد اهتماماتك، وسنرسل لك التنبيه عندما تُنشر فرصة تطابقها.</p>
+  <button id="in">تسجيل الدخول بحساب Google</button>
+  <p id="err" class="m"></p>
+</section>
+
+<div id="app" class="hide">
+  <section>
+    <h2>المصادر</h2>
+    <label for="src">روابط المواقع أو قنوات تلغرام <small>(رابط في كل سطر، حتى 20 رابطاً)</small></label>
+    <textarea id="src" rows="5" placeholder="https://example.org/careers&#10;https://t.me/channel_name"></textarea>
+  </section>
+  <section>
+    <h2>اهتماماتك</h2>
+    <label for="kw">الكلمات المفتاحية <small>(فاصلة بينها)</small></label><textarea id="kw" rows="2"></textarea>
+    <label for="loc">المواقع <small>(اتركها فارغة لعدم التصفية)</small></label><input id="loc">
+    <label for="oi">مؤسسات مطلوبة <small>(اختياري)</small></label><input id="oi">
+    <label for="oe">مؤسسات مستبعدة <small>(اختياري)</small></label><input id="oe">
+    <label for="ex">كلمات مستبعدة</label><input id="ex">
+    <label for="ms">الحد الأدنى للتطابق <small>(بين 0.1 و1)</small></label><input id="ms" type="number" min="0.1" max="1" step="0.01" value="0.34">
+  </section>
+  <section>
+    <h2>تنبيهات تلغرام</h2>
+    <label for="chat">معرّف محادثتك مع البوت <small>(أرسل /start للبوت أولاً، وسيصلك المعرّف من @userinfobot)</small></label>
+    <input id="chat" inputmode="numeric">
+    <p><button id="save">حفظ</button><span id="st" role="status"></span></p>
+  </section>
+  <section>
+    <h2>آخر الفرص المطابقة</h2>
+    <div id="jobs" class="m">لا توجد فرص بعد. يعمل الجامع كل 30 دقيقة.</div>
+  </section>
+</div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, collection, query, orderBy, limit, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyCpv26ZanOcLlzwW8DpQkVXQc3xqkoHufw",
+  authDomain: "jobwatch-68bc9.firebaseapp.com",
+  projectId: "jobwatch-68bc9",
+  storageBucket: "jobwatch-68bc9.firebasestorage.app",
+  messagingSenderId: "889723940691",
+  appId: "1:889723940691:web:783c81eb41eb90326ebba6"
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const L = s => s.split(/[,،\n]/).map(x => x.trim()).filter(Boolean);
+let unsub = null;
+
+$("in").onclick = async () => {
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { $("err").textContent = "تعذّر تسجيل الدخول: " + e.code; }
+};
+$("out").onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, async user => {
+  if (unsub) { unsub(); unsub = null; }
+  $("login").classList.toggle("hide", !!user);
+  $("app").classList.toggle("hide", !user);
+  $("out").classList.toggle("hide", !user);
+  $("who").textContent = user ? user.email : "";
+  if (!user) return;
+  try {
+    const snap = await getDoc(doc(db, "users", user.uid));
+    if (snap.exists()) {
+      const d = snap.data(), p = d.profile || {};
+      $("src").value = (d.sources || []).join("\n");
+      $("kw").value = (p.keywords || []).join(", ");
+      $("loc").value = (p.locations || []).join(", ");
+      $("oi").value = (p.organizations_include || []).join(", ");
+      $("oe").value = (p.organizations_exclude || []).join(", ");
+      $("ex").value = (p.exclude_keywords || []).join(", ");
+      $("ms").value = p.min_score || 0.34;
+      $("chat").value = d.telegram_chat_id || "";
+    }
+  } catch (e) { $("st").textContent = "تعذّر تحميل بياناتك: " + e.code; }
+  unsub = onSnapshot(query(collection(db, "users", user.uid, "matches"), orderBy("foundAt", "desc"), limit(50)), snap => {
+    const box = $("jobs"); box.textContent = "";
+    if (snap.empty) { box.textContent = "لا توجد فرص بعد. يعمل الجامع كل 30 دقيقة."; return; }
+    snap.forEach(s => {
+      const j = s.data(), div = document.createElement("div"); div.className = "job";
+      const a = document.createElement("a"); a.href = /^https?:/.test(j.url) ? j.url : "#"; a.target = "_blank"; a.rel = "noopener"; a.textContent = j.title;
+      const m = document.createElement("div"); m.className = "m";
+      m.textContent = Math.round((j.score || 0) * 100) + "% — " + (j.reasons || []).join(" | ") + " — " + (j.source || "");
+      div.append(a, m); box.append(div);
+    });
+  }, e => { $("jobs").textContent = "تعذّر تحميل الفرص: " + e.code; });
+});
+
+$("save").onclick = async () => {
+  const u = auth.currentUser; if (!u) return;
+  $("st").textContent = "جارٍ الحفظ...";
+  try {
+    await setDoc(doc(db, "users", u.uid), {
+      email: u.email, name: u.displayName || "",
+      sources: L($("src").value).slice(0, 20),
+      profile: { keywords: L($("kw").value), locations: L($("loc").value), organizations_include: L($("oi").value),
+                 organizations_exclude: L($("oe").value), exclude_keywords: L($("ex").value), min_score: +$("ms").value || 0.34 },
+      telegram_chat_id: $("chat").value.trim(), updatedAt: serverTimestamp()
+    }, { merge: true });
+    $("st").textContent = "تم الحفظ";
+  } catch (e) { $("st").textContent = "تعذّر الحفظ: " + e.code; }
+};
+</script>
+</body>
+</html>
