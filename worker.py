@@ -65,7 +65,8 @@ def run(store, fetch=autodetect.fetch_jobs, notify=notifier.notify):
     cache = {}
     for u in urls:                                   # every distinct URL is fetched once for all users
         try:
-            cache[u] = fetch(u)[1]
+            cache[u] = fetch(u)
+            print(f"[source ok] {u}: {len(cache[u])} posts")
         except Exception as e:
             print(f"[source failed] {u}: {str(e)[:120]}")
     for x in users:
