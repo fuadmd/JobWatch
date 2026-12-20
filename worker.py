@@ -30,6 +30,29 @@ def safe_url(u):
         return True
 
 
+GLOBAL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "global_sources.json")
+
+
+def load_global():
+    """Sources managed by the admin and shared by all users (global_sources.json)."""
+    try:
+        with open(GLOBAL_FILE, encoding="utf-8") as f:
+            return [u for u in json.load(f) if isinstance(u, str)]
+    except FileNotFoundError:
+        return []
+
+
+def fetch_any(u):
+    """reliefweb:<country> = official API, email:inbox = alert emails (admin only); anything else = autodetect."""
+    if u.startswith("reliefweb:"):
+        import reliefweb
+        return "api", reliefweb.fetch_jobs(u.split(":", 1)[1].strip() or "Syrian Arab Republic")
+    if u == "email:inbox":
+        import email_source
+        return "email", email_source.fetch_jobs()
+    return autodetect.fetch_jobs(u)
+
+
 def job_key(job):
     return hashlib.sha1(matcher.normalize(job["title"])[:100].encode("utf-8")).hexdigest()
 
@@ -59,13 +82,19 @@ class FirestoreStore:
         self.db.collection("users").document(uid).set({"initialized": True}, merge=True)
 
 
-def run(store, fetch=autodetect.fetch_jobs, notify=notifier.notify):
+def user_sources(x, global_urls):
+    own = [u for u in x.get("sources", [])[:MAX_SOURCES] if isinstance(u, str) and safe_url(u)]
+    return own + [g for g in global_urls if g not in own]
+
+
+def run(store, fetch=fetch_any, notify=notifier.notify, global_urls=None):
+    global_urls = load_global() if global_urls is None else global_urls
     users = list(store.users())
-    urls = sorted({u for x in users for u in x.get("sources", [])[:MAX_SOURCES] if isinstance(u, str) and safe_url(u)})
+    urls = sorted({u for x in users for u in user_sources(x, global_urls)})
     cache = {}
     for u in urls:                                   # every distinct URL is fetched once for all users
         try:
-            cache[u] = fetch(u)
+            cache[u] = fetch(u)[1]
             print(f"[source ok] {u}: {len(cache[u])} posts")
         except Exception as e:
             print(f"[source failed] {u}: {str(e)[:120]}")
@@ -74,7 +103,7 @@ def run(store, fetch=autodetect.fetch_jobs, notify=notifier.notify):
         profile = {**x.get("profile", {}), "user_id": uid, "telegram_chat_id": x.get("telegram_chat_id", "")}
         silent = not x.get("initialized")            # a user's first run only fills the site, no alert flood
         seen, alerts = set(), 0
-        for u in x.get("sources", [])[:MAX_SOURCES]:
+        for u in user_sources(x, global_urls):
             for job in cache.get(u, []):
                 key = job_key(job)
                 if key in seen:

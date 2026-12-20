@@ -1,6 +1,7 @@
 """Give it ANY url; it works out what kind of source it is and returns job posts.
   t.me/channel  -> public Telegram channel      page with RSS/Atom  -> feed
   RSS/Atom url  -> feed                         anything else       -> generic link extraction"""
+import os
 import re
 from urllib.parse import urljoin, urlparse
 
@@ -65,4 +66,8 @@ def fetch_jobs(url):
             jobs = parse_rss(src, _get(urljoin(url, l["href"])).content)
             if jobs:
                 return "rss", jobs
-    return "html", generic_html(src, soup)
+    jobs = generic_html(src, soup)
+    if not jobs and os.environ.get("USE_BROWSER") == "1":   # JS-built page: render it in a real browser
+        import render
+        jobs = generic_html(src, BeautifulSoup(render.fetch_html(url), "html.parser"))
+    return "html", jobs
